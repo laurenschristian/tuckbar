@@ -11,6 +11,7 @@ private let hotkeyEnabledKey = "hotkeyEnabled"
 private let hotkeyCodeKey = "hotkeyCode"
 private let hotkeyModifiersKey = "hotkeyModifiers"
 private let hotkeyLabelKey = "hotkeyLabel"
+private let hiddenAppsKey = "hiddenApps"
 
 final class TuckBar: NSObject, NSApplicationDelegate {
     // Each new item lands left of the previous one: toggle, then separator, then always-hidden separator.
@@ -19,13 +20,21 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private let alwaysHidden = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let collapsedLength: CGFloat = 10_000
     private let autoHideDelay: TimeInterval = 10
+    private let clockZoneWidth: CGFloat = 170
     private var collapseWork: DispatchWorkItem?
     private var hotkeys: [EventHotKeyRef?] = []
+    private let concealer = Concealer.isAvailable ? Concealer() : nil
+    private var appsObservation: NSKeyValueObservation?
+    private var reapplyWork: DispatchWorkItem?
 
     private lazy var chevronLeft = symbol("chevron.left")
     private lazy var chevronRight = symbol("chevron.right")
 
-    private var isCollapsed: Bool { separator.length == collapsedLength }
+    private var isCollapsed: Bool { concealer?.isActive ?? (separator.length == collapsedLength) }
+    private var hiddenApps: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: hiddenAppsKey) ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenAppsKey) }
+    }
     private var autoHide: Bool {
         get { UserDefaults.standard.bool(forKey: autoHideKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoHideKey) }
@@ -53,7 +62,14 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         separator.button?.appearsDisabled = true
         alwaysHidden.button?.image = symbol("pause")
         alwaysHidden.button?.appearsDisabled = true
-        alwaysHidden.isVisible = alwaysHiddenEnabled
+        alwaysHidden.isVisible = concealer == nil && alwaysHiddenEnabled
+        separator.isVisible = concealer == nil
+        if concealer != nil {
+            watchRunningApps()
+            watchClockHover()
+        }
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
 
         if let button = toggle.button {
             button.image = chevronRight
@@ -82,6 +98,12 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     }
 
     private func collapse() {
+        if let concealer {
+            collapseWork?.cancel()
+            concealer.conceal(hiding: hiddenApps)
+            toggle.button?.image = chevronLeft
+            return
+        }
         // Collapsing with a separator right of the toggle would push the toggle off screen too.
         guard let sep = x(separator), let tog = x(toggle), sep < tog else { return }
         collapseWork?.cancel()
@@ -93,6 +115,7 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     }
 
     private func expand(showAll: Bool) {
+        concealer?.reveal()
         separator.length = NSStatusItem.variableLength
         if showAll { alwaysHidden.length = NSStatusItem.variableLength }
         toggle.button?.image = chevronRight
@@ -108,7 +131,13 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private func showMenu() {
         let menu = NSMenu()
         menu.addItem(item("Auto-hide after \(Int(autoHideDelay))s", #selector(toggleAutoHide), on: autoHide))
-        menu.addItem(item("Always-hidden section", #selector(toggleAlwaysHidden), on: alwaysHiddenEnabled))
+        if concealer != nil {
+            let apps = NSMenuItem(title: "Apps to Hide", action: nil, keyEquivalent: "")
+            apps.submenu = hiddenAppsMenu()
+            menu.addItem(apps)
+        } else {
+            menu.addItem(item("Always-hidden section", #selector(toggleAlwaysHidden), on: alwaysHiddenEnabled))
+        }
         menu.addItem(item("Hotkey Enabled", #selector(toggleHotkey), on: hotkeyEnabled))
         menu.addItem(item("Set Hotkey (\(hotkeyLabel))\u{2026}", #selector(recordHotkey), on: false))
         menu.addItem(item("Launch at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled))
@@ -126,6 +155,83 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         item.target = self
         item.state = on ? .on : .off
         return item
+    }
+
+    private func hiddenAppsMenu() -> NSMenu {
+        let menu = NSMenu()
+        let hidden = hiddenApps
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.bundleIdentifier != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier
+                && $0.localizedName != nil && $0.bundleURL?.path.hasPrefix("/System/") == false
+        }
+        var seen = Set<String>()
+        for app in running.sorted(by: { $0.localizedName!.localizedCaseInsensitiveCompare($1.localizedName!) == .orderedAscending }) {
+            guard let id = app.bundleIdentifier, seen.insert(id).inserted else { continue }
+            let entry = item(app.localizedName!, #selector(toggleHiddenApp(_:)), on: hidden.contains(id))
+            entry.representedObject = id
+            if let icon = app.icon?.copy() as? NSImage {
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
+            }
+            menu.addItem(entry)
+        }
+        // Hidden apps that are not running stay listed so they can be unticked.
+        for id in hidden.subtracting(seen).sorted() {
+            let entry = item(id, #selector(toggleHiddenApp(_:)), on: true)
+            entry.representedObject = id
+            menu.addItem(entry)
+        }
+        return menu
+    }
+
+    @objc private func toggleHiddenApp(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        var hidden = hiddenApps
+        if hidden.remove(id) == nil { hidden.insert(id) }
+        hiddenApps = hidden
+        if isCollapsed { collapse() }
+    }
+
+    // The allowlist is a snapshot of running apps, so an app launched later would be hidden by mistake.
+    private func watchRunningApps() {
+        appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.scheduleReapply() }
+        }
+    }
+
+    // The clock is always the rightmost item. Mouse monitors need no Accessibility permission.
+    private func watchClockHover() {
+        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            self?.updateClockHover()
+        }
+    }
+
+    private func updateClockHover() {
+        guard let concealer, concealer.isActive else { return }
+        let mouse = NSEvent.mouseLocation
+        let overClock = NSScreen.screens.contains { screen in
+            screen.frame.contains(mouse) && mouse.y >= screen.visibleFrame.maxY && mouse.x >= screen.frame.maxX - clockZoneWidth
+        }
+        overClock ? concealer.suspend() : concealer.resume()
+    }
+
+    private func scheduleReapply() {
+        reapplyWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isCollapsed else { return }
+            self.collapse()
+        }
+        reapplyWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply _: NSAppleEventDescriptor) {
+        switch event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue.flatMap(URL.init(string:))?.host {
+        case "collapse": collapse()
+        case "expand": expand(showAll: false)
+        case "toggle": toggleCollapsed()
+        default: break
+        }
     }
 
     @objc private func toggleAutoHide() {

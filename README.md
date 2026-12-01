@@ -93,6 +93,18 @@ Turn on Always-hidden section in the menu. A `‖` separator appears to the left
 
 The order from left to right must be `‖`, then `|`, then the chevron. If a separator is out of order, TuckBar does not collapse it, so it cannot hide its own controls.
 
+### macOS 27
+
+macOS 27 broke the separator trick that TuckBar, Hidden Bar, Ice and Bartender used. On macOS 27, TuckBar hides whole apps instead:
+
+1. Right-click the chevron and open **Apps to Hide**.
+2. Tick the apps whose icons you want hidden, for example OneDrive or Outlook.
+3. Click the chevron, or press ⌃⌥⌘T, to show or hide them.
+
+There is no separator on macOS 27, and the position of icons does not matter. Apple's own `»` overflow button stays; it holds icons that do not fit next to the notch. While icons are hidden, macOS ignores clicks on the clock, so TuckBar lifts the hiding while the pointer is over the clock.
+
+TuckBar also responds to `tuckbar://toggle`, `tuckbar://collapse` and `tuckbar://expand`.
+
 ## How it works
 
 TuckBar adds a chevron and one or two separators to the menu bar. To hide icons, it expands a separator to 10,000 points wide. This pushes every item to its left off screen. To show them, it returns the separator to its normal width. The hotkeys use the Carbon hotkey API, so TuckBar needs no Accessibility permission. macOS stores each item's position, so the layout persists across restarts.
