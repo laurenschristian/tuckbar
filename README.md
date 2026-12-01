@@ -95,15 +95,15 @@ The order from left to right must be `‖`, then `|`, then the chevron. If a sep
 
 ### macOS 27
 
-macOS 27 broke the separator trick that TuckBar, Hidden Bar, Ice and Bartender used. On macOS 27, TuckBar hides whole apps instead:
+macOS 27 broke the separator trick that TuckBar, Hidden Bar, Ice and Bartender used. On macOS 27, TuckBar hides whole apps by flipping their switches under System Settings > Menu Bar > Allow in the Menu Bar:
 
-1. Right-click the chevron and open **Apps to Hide**.
-2. Tick the apps whose icons you want hidden, for example OneDrive or Outlook.
+1. The first time TuckBar hides icons, it opens a file panel. Select `group.com.apple.controlcenter.plist` and click Allow. macOS does not let TuckBar change those switches without this one-time step.
+2. Right-click the chevron and open **Apps to Hide**. Tick the apps whose icons you want hidden.
 3. Click the chevron, or press ⌃⌥⌘T, to show or hide them.
 
-To keep the bar almost empty, turn on **Show Only Ticked Apps**. The list becomes **Apps to Show**: everything else is hidden when TuckBar is closed, including apps you install later. Apple's own items (Wi-Fi, battery, Spotlight, Control Center, clock) always stay.
+To keep the bar almost empty, turn on **Show Only Ticked Apps**. The list becomes **Apps to Show**: every other app is hidden when TuckBar is closed. Apple's own items (Wi-Fi, battery, Spotlight, Control Center, Focus, clock) always stay, and clicking the clock still opens Notification Center.
 
-There is no separator on macOS 27, and the position of icons does not matter. Apple's own `»` overflow button stays; it holds icons that do not fit next to the notch. While icons are hidden, macOS ignores clicks on the clock. TuckBar notices a click on the clock, lifts the hiding for a moment and replays the click, so Notification Center still opens. Replaying a click needs Accessibility permission; TuckBar asks for it the first time you click the clock. Hovering never shows hidden icons.
+TuckBar only turns back on the switches it turned off. Quitting TuckBar shows everything again. There is no separator on macOS 27, and the position of icons does not matter. Apple's `»` overflow button holds icons that do not fit next to the notch.
 
 TuckBar also responds to `tuckbar://toggle`, `tuckbar://collapse` and `tuckbar://expand`.
 

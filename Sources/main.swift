@@ -22,11 +22,9 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private let alwaysHidden = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let collapsedLength: CGFloat = 10_000
     private let autoHideDelay: TimeInterval = 10
-    private let clockZoneWidth: CGFloat = 170
-    private let replayTag: Int64 = 0x5475_636B
     private var collapseWork: DispatchWorkItem?
     private var hotkeys: [EventHotKeyRef?] = []
-    private let concealer = Concealer.isAvailable ? Concealer() : nil
+    private let concealer = MenuBarSwitches.isAvailable ? MenuBarSwitches() : nil
     private var appsObservation: NSKeyValueObservation?
     private var reapplyWork: DispatchWorkItem?
 
@@ -45,9 +43,10 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     }
     private var appsToHide: Set<String> {
         guard showOnly else { return tickedApps }
-        // Apple's own items (Spotlight, Focus) count as system items and stay visible.
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)).filter { !$0.hasPrefix("com.apple.") }
-        return running.subtracting(tickedApps).subtracting([Bundle.main.bundleIdentifier ?? ""])
+        // Apple's own items (Spotlight, Focus) stay visible.
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let apps = running.union(concealer?.trackedApps ?? []).filter { !$0.hasPrefix("com.apple.") }
+        return apps.subtracting(tickedApps).subtracting([Bundle.main.bundleIdentifier ?? ""])
     }
     private var autoHide: Bool {
         get { UserDefaults.standard.bool(forKey: autoHideKey) }
@@ -67,6 +66,10 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     }
     private var hotkeyLabel: String { UserDefaults.standard.string(forKey: hotkeyLabelKey) ?? "\u{2303}\u{2325}\u{2318}T" }
 
+    func applicationWillTerminate(_: Notification) {
+        concealer?.reveal()
+    }
+
     func applicationDidFinishLaunching(_: Notification) {
         toggle.autosaveName = toggleKey
         separator.autosaveName = separatorKey
@@ -78,9 +81,9 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         alwaysHidden.button?.appearsDisabled = true
         alwaysHidden.isVisible = concealer == nil && alwaysHiddenEnabled
         separator.isVisible = concealer == nil
-        if concealer != nil {
+        if let concealer {
+            if concealer.hasAccess { concealer.reveal() }
             watchRunningApps()
-            watchClockClicks()
         }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
@@ -113,6 +116,7 @@ final class TuckBar: NSObject, NSApplicationDelegate {
 
     private func collapse() {
         if let concealer {
+            guard concealer.hasAccess || concealer.requestAccess() else { return }
             collapseWork?.cancel()
             concealer.conceal(hiding: appsToHide)
             toggle.button?.image = chevronLeft
@@ -216,44 +220,6 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private func watchRunningApps() {
         appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
             DispatchQueue.main.async { self?.scheduleReapply() }
-        }
-    }
-
-    // The clock is always the rightmost item. Mouse monitors need no permission; replaying the click needs Accessibility.
-    private func watchClockClicks() {
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != replayTag else { return }
-            self.clockClicked()
-        }
-    }
-
-    private func clockClicked() {
-        let mouse = NSEvent.mouseLocation
-        guard let concealer, concealer.isActive, !concealer.isSuspended else { return }
-        // NSRect.contains excludes the top edge, where a pointer pushed against the top of the screen sits.
-        guard let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(mouse) }),
-              mouse.y >= screen.visibleFrame.maxY, mouse.x >= screen.frame.maxX - clockZoneWidth
-        else { return }
-        guard AXIsProcessTrusted() else {
-            // Without Accessibility the click cannot be replayed, so lifting the hiding would only flash the icons.
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
-            return
-        }
-        concealer.suspend()
-        let defaults = UserDefaults.standard
-        let replayDelay = defaults.object(forKey: "clockReplayDelay") as? Double ?? 0.2
-        let resumeDelay = defaults.object(forKey: "clockResumeDelay") as? Double ?? 0.8
-        let point = CGPoint(x: mouse.x, y: screen.frame.maxY - mouse.y)
-        DispatchQueue.main.asyncAfter(deadline: .now() + replayDelay) { self.postClick(at: point) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + resumeDelay) { concealer.resume() }
-    }
-
-    private func postClick(at point: CGPoint) {
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-            event?.setIntegerValueField(.eventSourceUserData, value: replayTag)
-            event?.post(tap: .cghidEventTap)
         }
     }
 
