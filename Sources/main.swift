@@ -22,7 +22,6 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private let alwaysHidden = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let collapsedLength: CGFloat = 10_000
     private let autoHideDelay: TimeInterval = 10
-    private let clockZoneWidth: CGFloat = 170
     private var collapseWork: DispatchWorkItem?
     private var hotkeys: [EventHotKeyRef?] = []
     private let concealer = Concealer.isAvailable ? Concealer() : nil
@@ -77,10 +76,7 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         alwaysHidden.button?.appearsDisabled = true
         alwaysHidden.isVisible = concealer == nil && alwaysHiddenEnabled
         separator.isVisible = concealer == nil
-        if concealer != nil {
-            watchRunningApps()
-            watchClockHover()
-        }
+        if concealer != nil { watchRunningApps() }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
 
@@ -216,22 +212,6 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
             DispatchQueue.main.async { self?.scheduleReapply() }
         }
-    }
-
-    // The clock is always the rightmost item. Mouse monitors need no Accessibility permission.
-    private func watchClockHover() {
-        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
-            self?.updateClockHover()
-        }
-    }
-
-    private func updateClockHover() {
-        guard let concealer, concealer.isActive else { return }
-        let mouse = NSEvent.mouseLocation
-        let overClock = NSScreen.screens.contains { screen in
-            screen.frame.contains(mouse) && mouse.y >= screen.visibleFrame.maxY && mouse.x >= screen.frame.maxX - clockZoneWidth
-        }
-        overClock ? concealer.suspend() : concealer.resume()
     }
 
     private func scheduleReapply() {

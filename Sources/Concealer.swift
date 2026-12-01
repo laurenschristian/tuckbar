@@ -26,34 +26,14 @@ final class Concealer {
 
     func conceal(hiding hidden: Set<String>) {
         isActive = true
-        lastHidden = hidden
-        guard !isSuspended else { return }
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         apply(allowed: running.subtracting(hidden))
     }
 
     func reveal() {
         isActive = false
-        isSuspended = false
         _ = token?.perform(Self.invalidate)
         token = nil
-    }
-
-    // While hidden, MenuBarAgent ignores clicks on the clock, so the hiding is lifted while the pointer is over it.
-    private(set) var isSuspended = false
-    private var lastHidden: Set<String> = []
-
-    func suspend() {
-        guard isActive, !isSuspended else { return }
-        isSuspended = true
-        _ = token?.perform(Self.invalidate)
-        token = nil
-    }
-
-    func resume() {
-        guard isSuspended else { return }
-        isSuspended = false
-        if isActive { conceal(hiding: lastHidden) }
     }
 
     private func apply(allowed: Set<String>) {
@@ -66,7 +46,7 @@ final class Concealer {
 
         let handler: @convention(block) (Any?) -> Void = { [weak self] error in
             DispatchQueue.main.async {
-                guard let self, error == nil, self.isActive, !self.isSuspended else {
+                guard let self, error == nil, self.isActive else {
                     _ = assertion.perform(Self.invalidate)
                     if let error { NSLog("TuckBar: assertion rejected: \(error)") }
                     return
