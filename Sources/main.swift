@@ -12,6 +12,8 @@ private let hotkeyCodeKey = "hotkeyCode"
 private let hotkeyModifiersKey = "hotkeyModifiers"
 private let hotkeyLabelKey = "hotkeyLabel"
 private let hiddenAppsKey = "hiddenApps"
+private let shownAppsKey = "shownApps"
+private let showOnlyKey = "showOnlyTicked"
 
 final class TuckBar: NSObject, NSApplicationDelegate {
     // Each new item lands left of the previous one: toggle, then separator, then always-hidden separator.
@@ -31,9 +33,20 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private lazy var chevronRight = symbol("chevron.right")
 
     private var isCollapsed: Bool { concealer?.isActive ?? (separator.length == collapsedLength) }
-    private var hiddenApps: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: hiddenAppsKey) ?? []) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenAppsKey) }
+    // Show-only mode keeps an allowlist, so apps launched later stay hidden too.
+    private var showOnly: Bool {
+        get { UserDefaults.standard.bool(forKey: showOnlyKey) }
+        set { UserDefaults.standard.set(newValue, forKey: showOnlyKey) }
+    }
+    private var tickedApps: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: showOnly ? shownAppsKey : hiddenAppsKey) ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: showOnly ? shownAppsKey : hiddenAppsKey) }
+    }
+    private var appsToHide: Set<String> {
+        guard showOnly else { return tickedApps }
+        // Apple's own items (Spotlight, Focus) count as system items and stay visible.
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)).filter { !$0.hasPrefix("com.apple.") }
+        return running.subtracting(tickedApps).subtracting([Bundle.main.bundleIdentifier ?? ""])
     }
     private var autoHide: Bool {
         get { UserDefaults.standard.bool(forKey: autoHideKey) }
@@ -100,7 +113,7 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private func collapse() {
         if let concealer {
             collapseWork?.cancel()
-            concealer.conceal(hiding: hiddenApps)
+            concealer.conceal(hiding: appsToHide)
             toggle.button?.image = chevronLeft
             return
         }
@@ -132,8 +145,9 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(item("Auto-hide after \(Int(autoHideDelay))s", #selector(toggleAutoHide), on: autoHide))
         if concealer != nil {
-            let apps = NSMenuItem(title: "Apps to Hide", action: nil, keyEquivalent: "")
-            apps.submenu = hiddenAppsMenu()
+            menu.addItem(item("Show Only Ticked Apps", #selector(toggleShowOnly), on: showOnly))
+            let apps = NSMenuItem(title: showOnly ? "Apps to Show" : "Apps to Hide", action: nil, keyEquivalent: "")
+            apps.submenu = appsMenu()
             menu.addItem(apps)
         } else {
             menu.addItem(item("Always-hidden section", #selector(toggleAlwaysHidden), on: alwaysHiddenEnabled))
@@ -157,9 +171,9 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         return item
     }
 
-    private func hiddenAppsMenu() -> NSMenu {
+    private func appsMenu() -> NSMenu {
         let menu = NSMenu()
-        let hidden = hiddenApps
+        let hidden = tickedApps
         let running = NSWorkspace.shared.runningApplications.filter {
             $0.bundleIdentifier != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier
                 && $0.localizedName != nil && $0.bundleURL?.path.hasPrefix("/System/") == false
@@ -175,7 +189,7 @@ final class TuckBar: NSObject, NSApplicationDelegate {
             }
             menu.addItem(entry)
         }
-        // Hidden apps that are not running stay listed so they can be unticked.
+        // Ticked apps that are not running stay listed so they can be unticked.
         for id in hidden.subtracting(seen).sorted() {
             let entry = item(id, #selector(toggleHiddenApp(_:)), on: true)
             entry.representedObject = id
@@ -184,11 +198,16 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         return menu
     }
 
+    @objc private func toggleShowOnly() {
+        showOnly.toggle()
+        if isCollapsed { collapse() }
+    }
+
     @objc private func toggleHiddenApp(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        var hidden = hiddenApps
-        if hidden.remove(id) == nil { hidden.insert(id) }
-        hiddenApps = hidden
+        var ticked = tickedApps
+        if ticked.remove(id) == nil { ticked.insert(id) }
+        tickedApps = ticked
         if isCollapsed { collapse() }
     }
 
