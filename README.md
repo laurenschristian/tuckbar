@@ -103,7 +103,7 @@ macOS 27 broke the separator trick that TuckBar, Hidden Bar, Ice and Bartender u
 
 To keep the bar almost empty, turn on **Show Only Ticked Apps**. The list becomes **Apps to Show**: everything else is hidden when TuckBar is closed, including apps you install later. Apple's own items (Wi-Fi, battery, Spotlight, Control Center, clock) always stay.
 
-There is no separator on macOS 27, and the position of icons does not matter. Apple's own `»` overflow button stays; it holds icons that do not fit next to the notch. While icons are hidden, macOS ignores clicks on the clock. Open Notification Center with a two-finger swipe from the right edge of the trackpad, or show the icons first.
+There is no separator on macOS 27, and the position of icons does not matter. Apple's own `»` overflow button stays; it holds icons that do not fit next to the notch. While icons are hidden, macOS ignores clicks on the clock. TuckBar notices a click on the clock, lifts the hiding for a moment and replays the click, so Notification Center still opens. Replaying a click needs Accessibility permission; TuckBar asks for it the first time you click the clock. Hovering never shows hidden icons.
 
 TuckBar also responds to `tuckbar://toggle`, `tuckbar://collapse` and `tuckbar://expand`.
 

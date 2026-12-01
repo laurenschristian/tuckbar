@@ -22,6 +22,8 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private let alwaysHidden = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let collapsedLength: CGFloat = 10_000
     private let autoHideDelay: TimeInterval = 10
+    private let clockZoneWidth: CGFloat = 170
+    private let replayTag: Int64 = 0x5475_636B
     private var collapseWork: DispatchWorkItem?
     private var hotkeys: [EventHotKeyRef?] = []
     private let concealer = Concealer.isAvailable ? Concealer() : nil
@@ -76,7 +78,10 @@ final class TuckBar: NSObject, NSApplicationDelegate {
         alwaysHidden.button?.appearsDisabled = true
         alwaysHidden.isVisible = concealer == nil && alwaysHiddenEnabled
         separator.isVisible = concealer == nil
-        if concealer != nil { watchRunningApps() }
+        if concealer != nil {
+            watchRunningApps()
+            watchClockClicks()
+        }
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
 
@@ -211,6 +216,43 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     private func watchRunningApps() {
         appsObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
             DispatchQueue.main.async { self?.scheduleReapply() }
+        }
+    }
+
+    // The clock is always the rightmost item. Mouse monitors need no permission; replaying the click needs Accessibility.
+    private func watchClockClicks() {
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != replayTag else { return }
+            self.clockClicked()
+        }
+    }
+
+    private func clockClicked() {
+        guard let concealer, concealer.isActive, !concealer.isSuspended else { return }
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
+              mouse.y >= screen.visibleFrame.maxY, mouse.x >= screen.frame.maxX - clockZoneWidth
+        else { return }
+        guard AXIsProcessTrusted() else {
+            // Without Accessibility the click cannot be replayed, so lifting the hiding would only flash the icons.
+            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+            return
+        }
+        concealer.suspend()
+        let defaults = UserDefaults.standard
+        let replayDelay = defaults.object(forKey: "clockReplayDelay") as? Double ?? 0.2
+        let resumeDelay = defaults.object(forKey: "clockResumeDelay") as? Double ?? 0.8
+        let point = CGPoint(x: mouse.x, y: screen.frame.maxY - mouse.y)
+        DispatchQueue.main.asyncAfter(deadline: .now() + replayDelay) { self.postClick(at: point) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + resumeDelay) { concealer.resume() }
+    }
+
+    private func postClick(at point: CGPoint) {
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.setIntegerValueField(.eventSourceUserData, value: replayTag)
+            event?.post(tap: .cghidEventTap)
         }
     }
 
