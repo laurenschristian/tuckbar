@@ -228,9 +228,10 @@ final class TuckBar: NSObject, NSApplicationDelegate {
     }
 
     private func clockClicked() {
-        guard let concealer, concealer.isActive, !concealer.isSuspended else { return }
         let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
+        guard let concealer, concealer.isActive, !concealer.isSuspended else { return }
+        // NSRect.contains excludes the top edge, where a pointer pushed against the top of the screen sits.
+        guard let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(mouse) }),
               mouse.y >= screen.visibleFrame.maxY, mouse.x >= screen.frame.maxX - clockZoneWidth
         else { return }
         guard AXIsProcessTrusted() else {
